@@ -250,6 +250,26 @@ class BiddingControllerTest extends ApiTestKafkaSupport {
         assertThat(waitingBidding2.getTradingStatus()).isEqualTo(TradingStatus.PREPARING); // 변경 감지 위해 @Transactional 필요
     }
 
+    @Transactional
+    @DisplayName("[다음 입찰자가 없으면 거래 취소와 함께 경매가 취소 상태가 된다.]")
+    @Test
+    void cancelTrading_noNextBidding() throws Exception {
+        //given
+        fcmTokenRepository.saveFcmToken(bidder.getEmail(), "fcmToken123");
+        auction1.updateAuctionStatusTrading();
+        Bidding progressingBidding = BiddingFixture.bidding(bidder, auction1, TradingStatus.PROGRESSING, 500000);
+        biddingRepository.save(progressingBidding);
+
+        //when, then
+        mockMvc.perform(patch("/api/auctions/bids/{biddingId}/cancel", progressingBidding.getId())
+                .contentType(APPLICATION_JSON)
+                .header(AUTHORIZATION, "Bearer " + accessTokenOfSeller))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.tradingStatus").value(TradingStatus.CANCELED.getLabel()));
+
+        assertThat(auction1.getStatus()).isEqualTo(AuctionStatus.CANCELED); // 변경 감지 위해 @Transactional 필요
+    }
+
     @DisplayName("[판매자는 거래가 진행중이 아니면 취소할 수 없다.]")
     @Test
     void cancelTrading_fails() throws Exception {
