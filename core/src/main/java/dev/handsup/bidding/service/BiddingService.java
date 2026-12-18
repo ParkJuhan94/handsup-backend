@@ -99,10 +99,6 @@ public class BiddingService {
         auction.validateIfSeller(user);
         bidding.updateTradingStatusCanceled();
 
-        Bidding nextBidding = biddingQueryRepository.findWaitingBiddingLatest(bidding.getAuction())
-            .orElseThrow(() -> new NotFoundException(BiddingErrorCode.NOT_FOUND_NEXT_BIDDING));
-        nextBidding.updateTradingStatusPreparing();    // 다음 입찰 준비중 상태로 변경
-
         // 현재 입찰자 거래 취소 알림
         fcmService.sendMessage(
             auction.getSeller().getEmail(),
@@ -112,14 +108,22 @@ public class BiddingService {
             auction.getId()
         );
 
-        // 다음 입찰자 낙찰 알림
-        fcmService.sendMessage(
-            auction.getSeller().getEmail(),
-            auction.getSeller().getNickname(),
-            bidding.getBidder().getEmail(),
-            NotificationType.PURCHASE_WINNING,
-            auction.getId()
-        );
+        biddingQueryRepository.findWaitingBiddingLatest(auction)
+            .ifPresentOrElse(
+                nextBidding -> {
+                    nextBidding.updateTradingStatusPreparing();    // 다음 입찰 준비중 상태로 변경
+
+                    // 다음 입찰자 낙찰 알림
+                    fcmService.sendMessage(
+                        auction.getSeller().getEmail(),
+                        auction.getSeller().getNickname(),
+                        nextBidding.getBidder().getEmail(),
+                        NotificationType.PURCHASE_WINNING,
+                        auction.getId()
+                    );
+                },
+                auction::updateAuctionStatusCanceled    // 넘겨받을 입찰자가 없으면 경매 취소
+            );
 
         return BiddingMapper.toBiddingResponse(bidding);
     }
