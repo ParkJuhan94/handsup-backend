@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.verify;
 import static org.mockito.Mockito.never;
@@ -44,6 +45,7 @@ import dev.handsup.common.exception.ValidationException;
 import dev.handsup.fixture.AuctionFixture;
 import dev.handsup.fixture.BiddingFixture;
 import dev.handsup.fixture.UserFixture;
+import dev.handsup.notification.domain.NotificationType;
 import dev.handsup.notification.service.FCMService;
 import dev.handsup.user.domain.User;
 
@@ -254,7 +256,8 @@ class BiddingServiceTest {
         Bidding bidding1 = BiddingFixture.bidding(auction, bidder, TradingStatus.PROGRESSING, 40000);
         ReflectionTestUtils.setField(bidding1, "createdAt", LocalDateTime.now());
 
-        Bidding bidding2 = BiddingFixture.bidding(auction, bidder, TradingStatus.WAITING,
+        User nextBidder = UserFixture.user(3L, "hello3@naver.com");
+        Bidding bidding2 = BiddingFixture.bidding(auction, nextBidder, TradingStatus.WAITING,
             bidding1.getBiddingPrice() + 1000);
         given(biddingRepository.findById(1L)).willReturn(Optional.of(bidding1));
         given(biddingQueryRepository.findWaitingBiddingLatest(auction)).willReturn(Optional.of(bidding2));
@@ -265,6 +268,36 @@ class BiddingServiceTest {
         //then
         assertThat(response.tradingStatus()).isEqualTo(TradingStatus.CANCELED.getLabel());
         assertThat(bidding2.getTradingStatus()).isEqualTo(TradingStatus.PREPARING);
+        // 거래 취소 알림은 취소된 입찰자에게, 낙찰 알림은 다음 입찰자에게 간다
+        verify(fcmService).sendMessage(any(), any(), eq(bidder.getEmail()),
+            eq(NotificationType.CANCELED_TRADING), any());
+        verify(fcmService).sendMessage(any(), any(), eq(nextBidder.getEmail()),
+            eq(NotificationType.PURCHASE_WINNING), any());
+        verify(fcmService, never()).sendMessage(any(), any(), eq(bidder.getEmail()),
+            eq(NotificationType.PURCHASE_WINNING), any());
+    }
+
+    @DisplayName("[다음 입찰자가 없으면 거래 취소와 함께 경매도 취소된다.]")
+    @Test
+    void cancelTrading_noNextBidding() {
+        //given
+        User bidder = UserFixture.user2();
+        Bidding bidding = BiddingFixture.bidding(auction, bidder, TradingStatus.PROGRESSING, 40000);
+        ReflectionTestUtils.setField(bidding, "createdAt", LocalDateTime.now());
+        auction.updateAuctionStatusTrading();
+        given(biddingRepository.findById(1L)).willReturn(Optional.of(bidding));
+        given(biddingQueryRepository.findWaitingBiddingLatest(auction)).willReturn(Optional.empty());
+
+        //when
+        BiddingResponse response = biddingService.cancelTrading(bidding.getId(), user);
+
+        //then
+        assertThat(response.tradingStatus()).isEqualTo(TradingStatus.CANCELED.getLabel());
+        assertThat(auction.getStatus()).isEqualTo(AuctionStatus.CANCELED);
+        verify(fcmService).sendMessage(any(), any(), eq(bidder.getEmail()),
+            eq(NotificationType.CANCELED_TRADING), any());
+        verify(fcmService, never()).sendMessage(any(), any(), any(),
+            eq(NotificationType.PURCHASE_WINNING), any());
     }
 
     // 락 안에서 실제 입찰이 반영된 것과 같은 상태(현재가 갱신, 입찰 수 증가)를 만든다
