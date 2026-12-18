@@ -182,6 +182,12 @@ public class Auction extends TimeBaseEntity {
         status = COMPLETED;
     }
 
+    // 거래가 취소됐는데 넘겨받을 다음 입찰자가 없으면, 입찰 없이 마감된 경매와 같은 취소 상태로 둔다
+    public void updateAuctionStatusCanceled() {
+        validateAuctionTrading();
+        status = CANCELED;
+    }
+
     public void increaseBookmarkCount() {
         bookmarkCount++;
     }
